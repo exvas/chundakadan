@@ -63,6 +63,16 @@ ROLE_GM = "GM Leave Approver"
 # how expense claims were getting approved outside the Accounts → GM chain.
 ADMIN_ROLES = ("Administrator", "System Manager")
 
+# Seeing is not approving. Taking HR out of ADMIN_ROLES stopped claims being
+# approved outside the chain, and also emptied the HR Manager's list -- that
+# one tuple answered both questions. These roles read every document of the
+# doctype and can do nothing else to it. Payment Request and Office Expense
+# Voucher are accounts' papers, so HR is not given those.
+VIEW_ALL_ROLES = {
+	"Expense Claim": ("HR Manager",),
+	"Employee Advance": ("HR Manager",),
+}
+
 
 # --- Helpers -----------------------------------------------------------
 
@@ -173,6 +183,13 @@ def _why_you_cannot_act(doc, doctype: str, action: str, user: str | None = None)
 
 def _who(user: str) -> str:
 	return frappe.db.get_value("User", user, "full_name") or user
+
+
+def _user_sees_every(doctype: str, user: str) -> bool:
+	"""Read-only sight of every document of this doctype."""
+	if _user_has_admin_role(user):
+		return True
+	return any(_user_holds_role(user, role) for role in VIEW_ALL_ROLES.get(doctype, ()))
 
 
 def _caller_can_act_on(doc, user: str | None = None) -> bool:
@@ -520,7 +537,7 @@ def reject(doctype: str, docname: str, remarks: str | None = None):
 
 def has_permission(doc, ptype="read", user=None):
 	"""Doc-level perm gate. Users see/edit a doc if they are:
-	- Admin / System Manager / HR Manager
+	- Admin / System Manager (a VIEW_ALL_ROLES holder may read, nothing more)
 	- The applicant (owner)
 	- The current_approver
 	- A holder of any role in the approval_flow chain (any step)
@@ -530,6 +547,8 @@ def has_permission(doc, ptype="read", user=None):
 
 	user = user or frappe.session.user
 	if _user_has_admin_role(user):
+		return True
+	if ptype == "read" and _user_sees_every(doc.doctype, user):
 		return True
 	if doc.get("owner") == user:
 		return True
@@ -592,7 +611,7 @@ def get_permission_query_conditions(user=None):
 
 
 def _query_conditions_for(doctype: str, user: str) -> str:
-	if _user_has_admin_role(user):
+	if _user_sees_every(doctype, user):
 		return ""
 	user_q = frappe.db.escape(user)
 	table = f"`tab{doctype}`"
