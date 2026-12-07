@@ -44,7 +44,7 @@ def owns(sales_person: str | None, customer: str) -> bool:
 	)
 
 
-def customers(company: str, sales_person: str | None = None, search: str | None = None, limit: int = 300):
+def customers(company: str, sales_person: str | None = None, search: str | None = None, limit: int = 2000):
 	"""Customers with their ledger balance, biggest debt first.
 
 	`sales_person` None means everybody's -- for a manager who sees all.
