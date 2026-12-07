@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from chundakadan.display_tracking.models import refuse_duplicate_issue
 from chundakadan.display_tracking.transitions import LOCATION_DOCTYPE, resolve_transition
 
 
@@ -55,6 +56,10 @@ class DisplayMovement(Document):
 						self.meta.get_label(field), self.movement_type
 					)
 				)
+
+		# after the required-field check, so a missing customer is reported
+		# as that and not as nothing at all
+		refuse_duplicate_issue(self, unit)
 
 	def on_submit(self):
 		self._write_unit_state()
