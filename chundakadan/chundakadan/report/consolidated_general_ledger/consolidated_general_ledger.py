@@ -1,33 +1,52 @@
 # Copyright (c) 2026, Chundakadan and contributors
-"""The whole company's ledger on one sheet, account by account.
+"""A ledger the way the office has always read one.
 
-Laid out the way the accountants asked for it: every account is a block --
-its code and name with the block's totals, an Initial Balance line, each
-voucher with the balance after it, and a Total line -- one block after
-another down the page. ERPNext's own General Ledger gives one account or one
-party at a time; this is all of them, in the order of the chart.
+The layout is the old software's: Date, VCh Name, VCh No, Description,
+Debit, Credit and a balance marked Dr or Cr, opening with the balance
+brought forward. A date or a voucher name is printed once and left blank on
+the rows under it that share it, so a day's sales read as one group.
 
-One line per voucher per account. A receipt put against fourteen invoices is
-fourteen rows in the General Ledger and one thing that happened, so it is
-shown as the one -- debits and credits summed, never netted, so every block
-still adds up to the Trial Balance.
+Pick a party and it is that party's ledger, the page the office hands a
+customer. Leave the party out and it is every account the filters reach, one
+ledger after another in the order of the chart, each with its own heading
+and closing line.
 
-Initial Balance follows the books, not the calendar: a balance sheet account
-carries everything before From Date, while an income or expense account
-starts from the first day of its financial year, because that is where its
-balance was closed off to the previous year's profit.
+One line per voucher. A receipt put against fourteen invoices is fourteen
+rows in the General Ledger and one thing that happened, so it is shown as
+the one -- debits and credits summed, never netted, so a ledger still adds
+up to the Trial Balance.
 
-An opening entry is part of the Initial Balance whatever date it carries.
-The balances brought over from the old software were posted on the day the
-books opened, 13-09-2026; a ledger run from that day would otherwise list a
-supplier's whole brought-forward balance as that morning's purchase.
+The opening balance follows the books, not the calendar: a balance sheet
+account carries everything before From Date, an income or expense account
+starts from the first day of its financial year, and an opening entry counts
+whatever date it carries. The balances brought over from the old software
+were posted on the day the books opened, 13-09-2026; a ledger run from that
+day would otherwise list a supplier's whole brought-forward balance as that
+morning's purchase.
 """
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cstr, flt, getdate
+from frappe.utils import cstr, flt, formatdate, getdate
 
-INITIAL = "Initial Balance"
+OPENING = "Opening balance"
+CLOSING = "Closing balance"
+
+PARTY_NAME_FIELD = {"Customer": "customer_name", "Supplier": "supplier_name", "Employee": "employee_name"}
+
+#: what the office calls each kind of voucher; the second name is for a return
+VOUCHER_NAMES = {
+	"Sales Invoice": ("Sales", "Sales Return"),
+	"Purchase Invoice": ("Purchase", "Purchase Return"),
+	"Journal Entry": ("Journal", "Journal"),
+	"Delivery Note": ("Delivery", "Delivery Return"),
+	"Purchase Receipt": ("Receipt Note", "Receipt Return"),
+	"Stock Entry": ("Stock", "Stock"),
+	"Stock Reconciliation": ("Stock Adj.", "Stock Adj."),
+	"Expense Claim": ("Expense", "Expense"),
+	"Salary Slip": ("Salary", "Salary"),
+	"Period Closing Voucher": ("Closing", "Closing"),
+}
 
 
 def execute(filters=None):
@@ -39,67 +58,84 @@ def execute(filters=None):
 	filters.from_date, filters.to_date = getdate(filters.from_date), getdate(filters.to_date)
 	if filters.from_date > filters.to_date:
 		frappe.throw(_("From Date cannot be after To Date"))
+	if filters.get("party") and not filters.get("party_type"):
+		frappe.throw(_("Select the Party Type for {0}").format(filters.party))
 
 	accounts = get_accounts(filters)
-	data = build_blocks(accounts, get_openings(filters, accounts), get_lines(filters, accounts))
-	# nothing here is fixed to one company's books: the blocks are whichever
-	# accounts the filters reach, and the currency columns appear only when
-	# one of those accounts is kept in another currency
-	foreign = any(row.get("currency_code") for row in data)
-	return get_columns(filters, with_currency=foreign), data
+	openings = get_openings(filters, accounts)
+	lines = get_lines(filters, accounts)
+
+	if filters.get("party"):
+		# one party, one ledger: whichever accounts it touches, read together
+		data = build_ledger(None, filters.from_date, _sum_openings(openings.values()), lines)
+		subject = _party_name(filters.party_type, filters.party)
+	else:
+		data = []
+		by_account = {}
+		for line in lines:
+			by_account.setdefault(line.account, []).append(line)
+		for name, account in accounts.items():
+			opening = _sum_openings([openings[name]] if name in openings else [])
+			moves = by_account.get(name) or []
+			if not moves and not opening[0] and not opening[1]:
+				continue  # an account nothing has ever touched has no ledger
+			heading = " ".join(
+				filter(None, [cstr(account.account_number), cstr(account.account_name) or name])
+			)
+			data.extend(build_ledger(heading, filters.from_date, opening, moves))
+		subject = filters.get("account") or _("All Accounts")
+
+	message = "<div style='line-height:1.5'><b style='font-size:15px'>{0}</b><br>{1}</div>".format(
+		frappe.utils.escape_html(cstr(filters.company).upper()),
+		frappe.utils.escape_html(
+			_("Ledger Of {0} from {1} To {2}").format(
+				subject, formatdate(filters.from_date, "dd-MM-yy"), formatdate(filters.to_date, "dd-MM-yy")
+			)
+		),
+	)
+	return get_columns(filters), data, message
 
 
-def get_columns(filters, with_currency=False):
+def get_columns(filters):
 	currency = frappe.get_cached_value("Company", filters.company, "default_currency")
-	columns = [
-		{"label": _("Code"), "fieldname": "code", "fieldtype": "Data", "width": 90},
-		{"label": _("Account Name"), "fieldname": "account_name", "fieldtype": "Data", "width": 380},
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 100},
-		{"label": _("Partner"), "fieldname": "partner", "fieldtype": "Data", "width": 240},
-	]
-	if with_currency:
-		columns += [
-			{"label": _("Currency"), "fieldname": "amount_currency", "fieldtype": "Float", "width": 110},
-			{"label": _("Currency Code"), "fieldname": "currency_code", "fieldtype": "Data", "width": 100},
-		]
-	columns += [
+	return [
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 95},
+		{"label": _("VCh Name"), "fieldname": "voucher_name", "fieldtype": "Data", "width": 120},
+		{
+			"label": _("VCh No"),
+			"fieldname": "voucher_no",
+			"fieldtype": "Dynamic Link",
+			"options": "voucher_type",
+			"width": 160,
+		},
+		{"label": _("Description"), "fieldname": "description", "fieldtype": "Data", "width": 300},
 		{
 			"label": _("Debit"),
 			"fieldname": "debit",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 130,
+			"width": 125,
 		},
 		{
 			"label": _("Credit"),
 			"fieldname": "credit",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 130,
+			"width": 125,
 		},
+		# the figure and its side are two cells so the figure stays a number
+		# in Excel; read together they are the old software's "338851.00 Dr"
 		{
 			"label": _("Balance"),
 			"fieldname": "balance",
 			"fieldtype": "Currency",
 			"options": "currency",
-			"width": 140,
-		},
-		{
-			"label": _("Voucher Type"),
-			"fieldname": "voucher_type",
-			"fieldtype": "Data",
 			"width": 130,
 		},
-		{
-			"label": _("Voucher"),
-			"fieldname": "voucher_no",
-			"fieldtype": "Dynamic Link",
-			"options": "voucher_type",
-			"width": 160,
-		},
+		{"label": _("Dr/Cr"), "fieldname": "side", "fieldtype": "Data", "width": 60},
+		{"fieldname": "voucher_type", "fieldtype": "Data", "hidden": 1},
 		{"fieldname": "currency", "fieldtype": "Data", "hidden": 1, "default": currency},
 	]
-	return columns
 
 
 def get_accounts(filters):
@@ -114,12 +150,9 @@ def get_accounts(filters):
 	rows = frappe.get_all(
 		"Account",
 		filters=conditions,
-		fields=["name", "account_number", "account_name", "report_type", "account_currency"],
+		fields=["name", "account_number", "account_name", "report_type"],
 		order_by="lft",
 	)
-	company_currency = frappe.get_cached_value("Company", filters.company, "default_currency")
-	for row in rows:
-		row.foreign = bool(row.account_currency) and row.account_currency != company_currency
 	return {row.name: row for row in rows}
 
 
@@ -134,16 +167,26 @@ def _year_start(filters):
 		return None
 
 
+def _party_condition(filters):
+	parts = []
+	if filters.get("party_type"):
+		parts.append("and gl.party_type = %(party_type)s")
+	if filters.get("party"):
+		parts.append("and gl.party = %(party)s")
+	return " ".join(parts)
+
+
+def _party_values(filters):
+	return {key: filters[key] for key in ("party_type", "party") if filters.get(key)}
+
+
 def get_openings(filters, accounts):
 	"""Debit and credit before the period, per account."""
 	if not accounts:
 		return {}
-	year_start = _year_start(filters)
 	rows = frappe.db.sql(
 		"""
-		select gl.account,
-		       sum(gl.debit) as debit, sum(gl.credit) as credit,
-		       sum(gl.debit_in_account_currency) - sum(gl.credit_in_account_currency) as amount_currency
+		select gl.account, sum(gl.debit) as debit, sum(gl.credit) as credit
 		from `tabGL Entry` gl
 		join `tabAccount` acc on acc.name = gl.account
 		where gl.company = %(company)s and gl.is_cancelled = 0
@@ -161,7 +204,7 @@ def get_openings(filters, accounts):
 			"accounts": list(accounts),
 			"from_date": filters.from_date,
 			"to_date": filters.to_date,
-			"year_start": year_start,
+			"year_start": _year_start(filters),
 			**_party_values(filters),
 		},
 		as_dict=True,
@@ -169,31 +212,30 @@ def get_openings(filters, accounts):
 	return {row.account: row for row in rows}
 
 
-def _party_condition(filters):
-	"""Narrow to one party type, or one party: a supplier's whole ledger
-	across every account it touches, laid out the same way."""
-	parts = []
-	if filters.get("party_type"):
-		parts.append("and gl.party_type = %(party_type)s")
-	if filters.get("party"):
-		parts.append("and gl.party = %(party)s")
-	return " ".join(parts)
-
-
-def _party_values(filters):
-	return {key: filters[key] for key in ("party_type", "party") if filters.get(key)}
+def _sum_openings(rows):
+	rows = list(rows)
+	return (sum(flt(r.get("debit")) for r in rows), sum(flt(r.get("credit")) for r in rows))
 
 
 def get_lines(filters, accounts):
-	"""One row per voucher per account per party, in date order."""
+	"""One row per voucher, in date order, with the office's name for it and
+	a description.
+
+	With a party chosen the accounts are read together, so a voucher is one
+	line however many of the party's accounts it touched; otherwise it is one
+	line in each account's ledger.
+	"""
 	if not accounts:
 		return []
+	together = bool(filters.get("party"))
+	account_column = "min(gl.account)" if together else "gl.account"
+	group_by = "gl.posting_date, gl.voucher_type, gl.voucher_no" + ("" if together else ", gl.account")
 	rows = frappe.db.sql(
 		"""
-		select gl.account, gl.posting_date, gl.voucher_type, gl.voucher_no,
-		       gl.party_type, gl.party,
+		select {account_column} as account, gl.posting_date, gl.voucher_type, gl.voucher_no,
+		       min(gl.party_type) as party_type, min(gl.party) as party,
+		       count(distinct gl.party) as parties,
 		       sum(gl.debit) as debit, sum(gl.credit) as credit,
-		       sum(gl.debit_in_account_currency) - sum(gl.credit_in_account_currency) as amount_currency,
 		       min(gl.remarks) as remarks, min(gl.creation) as entered
 		from `tabGL Entry` gl
 		where gl.company = %(company)s and gl.is_cancelled = 0
@@ -201,9 +243,9 @@ def get_lines(filters, accounts):
 		  and gl.posting_date between %(from_date)s and %(to_date)s
 		  and ifnull(gl.is_opening, 'No') <> 'Yes'
 		  {party}
-		group by gl.account, gl.posting_date, gl.voucher_type, gl.voucher_no, gl.party_type, gl.party
+		group by {group_by}
 		order by gl.posting_date, entered, gl.voucher_no
-		""".format(party=_party_condition(filters)),
+		""".format(account_column=account_column, group_by=group_by, party=_party_condition(filters)),
 		{
 			"company": filters.company,
 			"accounts": list(accounts),
@@ -213,95 +255,160 @@ def get_lines(filters, accounts):
 		},
 		as_dict=True,
 	)
-	names = _party_names(rows)
-	for row in rows:
-		row.partner = names.get((row.party_type, row.party)) or row.party or ""
+	describe(rows, with_party=not together)
 	return rows
 
 
-def _party_names(rows):
-	"""The shop's name, not its code: the codes are numbers here."""
-	names = {}
-	for party_type, field in (
-		("Customer", "customer_name"),
-		("Supplier", "supplier_name"),
-		("Employee", "employee_name"),
-	):
-		parties = {r.party for r in rows if r.party_type == party_type and r.party}
-		if not parties:
-			continue
-		for name, label in frappe.get_all(
-			party_type, filters={"name": ["in", list(parties)]}, fields=["name", field], as_list=True
-		):
-			names[(party_type, name)] = label
-	return names
+def _fetch(doctype, names, fields):
+	if not names:
+		return {}
+	return {
+		row.name: row
+		for row in frappe.get_all(doctype, filters={"name": ["in", list(names)]}, fields=["name", *fields])
+	}
 
 
-def _line_label(row):
-	"""The voucher, then what it was for."""
-	remarks = " ".join(cstr(row.get("remarks")).split())
-	if remarks.lower() in ("", "no remarks"):
-		return cstr(row.voucher_no)
-	return f"{row.voucher_no} {remarks}"[:140]
+def _short_account(account):
+	"""'1201 - Federal-Bank Account - CA' reads as 'FEDERAL-BANK ACCOUNT'."""
+	if not account:
+		return ""
+	return cstr(frappe.get_cached_value("Account", account, "account_name") or account).upper()
 
 
-def build_blocks(accounts, openings, lines):
-	"""Lay the accounts out one block after another.
+def _party_name(party_type, party):
+	field = PARTY_NAME_FIELD.get(party_type)
+	if not (field and party):
+		return party or ""
+	return frappe.db.get_value(party_type, party, field) or party
 
-	Pure: takes what the three queries returned, so the arithmetic -- the
-	running balance, and the header and Total line agreeing with the lines
-	between them -- can be tested without a ledger.
+
+def describe(rows, with_party=True):
+	"""Give each line the office's name for its voucher, and a description:
+
+	- a purchase: the supplier's bill number and its date ("Dt.22-04-26")
+	- a receipt or payment: the bank or cash account the money moved through
+	- a journal: what was written on it
+	- and, in an account's ledger, whose line it is
 	"""
-	by_account = {}
-	for line in lines:
-		by_account.setdefault(line.account, []).append(line)
 
-	data = []
-	for name, account in accounts.items():
-		opening = openings.get(name) or frappe._dict()
-		moves = by_account.get(name) or []
-		open_debit, open_credit = flt(opening.get("debit")), flt(opening.get("credit"))
-		if not moves and not open_debit and not open_credit:
-			continue  # an account nothing has ever touched is not a block
+	def names_of(doctype):
+		return {r.voucher_no for r in rows if r.voucher_type == doctype}
 
-		code = cstr(account.account_number)
-		title = cstr(account.account_name) or name
-		currency_code = account.account_currency if account.get("foreign") else None
+	sales = _fetch("Sales Invoice", names_of("Sales Invoice"), ["is_return"])
+	purchases = _fetch(
+		"Purchase Invoice", names_of("Purchase Invoice"), ["is_return", "bill_no", "bill_date"]
+	)
+	payments = _fetch("Payment Entry", names_of("Payment Entry"), ["payment_type", "paid_from", "paid_to"])
 
-		balance = open_debit - open_credit
-		rows = [
-			{
-				"account_name": INITIAL,
-				"amount_currency": flt(opening.get("amount_currency")) if currency_code else None,
-				"currency_code": currency_code,
-				"debit": open_debit,
-				"credit": open_credit,
-				"balance": balance,
-			}
-		]
-		total_debit, total_credit = open_debit, open_credit
-		for move in moves:
-			debit, credit = flt(move.debit), flt(move.credit)
-			balance += debit - credit
-			total_debit += debit
-			total_credit += credit
-			rows.append(
-				{
-					"account_name": _line_label(move),
-					"posting_date": move.posting_date,
-					"partner": move.get("partner"),
-					"amount_currency": flt(move.get("amount_currency")) if currency_code else None,
-					"currency_code": currency_code,
-					"debit": debit,
-					"credit": credit,
-					"balance": balance,
-					"voucher_type": move.voucher_type,
-					"voucher_no": move.voucher_no,
-				}
+	parties = {}
+	if with_party:
+		for party_type, field in PARTY_NAME_FIELD.items():
+			wanted = {r.party for r in rows if r.party_type == party_type and r.party and r.parties == 1}
+			if not wanted:
+				continue
+			for name, label in frappe.get_all(
+				party_type, filters={"name": ["in", list(wanted)]}, fields=["name", field], as_list=True
+			):
+				parties[(party_type, name)] = label
+
+	for row in rows:
+		voucher_type, is_return, parts = row.voucher_type, False, []
+		if voucher_type == "Sales Invoice":
+			is_return = bool((sales.get(row.voucher_no) or {}).get("is_return"))
+		elif voucher_type == "Purchase Invoice":
+			bill = purchases.get(row.voucher_no) or frappe._dict()
+			is_return = bool(bill.get("is_return"))
+			if bill.get("bill_no"):
+				parts.append(cstr(bill.bill_no))
+			if bill.get("bill_date"):
+				parts.append("Dt." + formatdate(bill.bill_date, "dd-MM-yy"))
+		elif voucher_type == "Payment Entry":
+			payment = payments.get(row.voucher_no) or frappe._dict()
+			receive = payment.get("payment_type") == "Receive"
+			row.voucher_name = {"Receive": "Receipt", "Pay": "Payment"}.get(
+				payment.get("payment_type"), "Transfer"
 			)
+			parts.append(_short_account(payment.get("paid_to") if receive else payment.get("paid_from")))
+		else:
+			remarks = " ".join(cstr(row.get("remarks")).split())
+			if remarks and remarks.lower() != "no remarks":
+				parts.append(remarks[:120])
 
-		totals = {"debit": total_debit, "credit": total_credit, "balance": balance, "bold": 1}
-		data.append({"code": code, "account_name": title, **totals})
-		data.extend(rows)
-		data.append({"account_name": " ".join(filter(None, [_("Total"), code, title])), **totals})
+		if not row.get("voucher_name"):
+			names = VOUCHER_NAMES.get(voucher_type)
+			row.voucher_name = names[1 if is_return else 0] if names else voucher_type
+
+		party = parties.get((row.party_type, row.party)) if with_party and row.parties == 1 else None
+		if party:
+			parts.insert(0, party)
+		row.description = " · ".join(p for p in parts if p)
+
+
+def build_ledger(heading, from_date, opening, lines):
+	"""Lay one ledger out the old software's way.
+
+	Pure: takes an opening (debit, credit) and the lines, so the arithmetic
+	and the layout rules can be tested without a ledger. `heading` is the
+	account's name when ledgers follow one another; a party's ledger has none.
+	"""
+	balance = flt(opening[0]) - flt(opening[1])
+	open_debit, open_credit = (balance, 0.0) if balance > 0 else (0.0, -balance)
+	data = []
+	if heading:
+		data.append({"description": heading, "bold": 1})
+
+	# the balance brought forward, on its own side
+	data.append(
+		{
+			"posting_date": from_date,
+			"description": OPENING,
+			"debit": open_debit or None,
+			"credit": open_credit or None,
+		}
+	)
+
+	total_debit, total_credit = open_debit, open_credit
+	last_date, last_name = None, None
+	for line in lines:
+		debit, credit = flt(line.debit), flt(line.credit)
+		balance += debit - credit
+		total_debit += debit
+		total_credit += credit
+		date = getdate(line.posting_date)
+		name = line.get("voucher_name") or line.voucher_type
+		new_day = date != last_date
+		data.append(
+			{
+				# printed once, blank on the rows under it that share it
+				"posting_date": date if new_day else None,
+				"voucher_name": name if (new_day or name != last_name) else None,
+				"voucher_type": line.voucher_type,
+				"voucher_no": line.voucher_no,
+				"description": line.get("description") or "",
+				"debit": debit or None,
+				"credit": credit or None,
+				"balance": abs(balance),
+				"side": _side(balance),
+			}
+		)
+		last_date, last_name = date, name
+
+	data.append(
+		{
+			"description": CLOSING,
+			"debit": total_debit,
+			"credit": total_credit,
+			"balance": abs(balance),
+			"side": _side(balance),
+			"bold": 1,
+		}
+	)
+	if heading:
+		data.append({})  # a blank line between one ledger and the next
 	return data
+
+
+def _side(balance):
+	if abs(balance) < 0.005:
+		return ""
+	return "Dr" if balance > 0 else "Cr"
