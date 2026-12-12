@@ -62,7 +62,7 @@ def get_columns(filters, with_currency=False):
 			{"label": _("Currency"), "fieldname": "amount_currency", "fieldtype": "Float", "width": 110},
 			{"label": _("Currency Code"), "fieldname": "currency_code", "fieldtype": "Data", "width": 100},
 		]
-	return columns + [
+	columns += [
 		{
 			"label": _("Debit"),
 			"fieldname": "debit",
@@ -99,6 +99,7 @@ def get_columns(filters, with_currency=False):
 		},
 		{"fieldname": "currency", "fieldtype": "Data", "hidden": 1, "default": currency},
 	]
+	return columns
 
 
 def get_accounts(filters):
