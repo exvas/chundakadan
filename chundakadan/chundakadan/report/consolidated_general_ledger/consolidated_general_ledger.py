@@ -85,7 +85,7 @@ def execute(filters=None):
 			data.extend(build_ledger(heading, filters.from_date, opening, moves))
 		subject = filters.get("account") or _("All Accounts")
 
-	message = "<div style='line-height:1.5'><b style='font-size:15px'>{0}</b><br>{1}</div>".format(
+	message = "<div style='line-height:1.5'><b style='font-size:15px'>{}</b><br>{}</div>".format(
 		frappe.utils.escape_html(cstr(filters.company).upper()),
 		frappe.utils.escape_html(
 			_("Ledger Of {0} from {1} To {2}").format(
