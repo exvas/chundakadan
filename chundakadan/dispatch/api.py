@@ -34,6 +34,7 @@ LIST_FIELDS = [
 	"delivery_remarks",
 	"ewaybill_sync_status",
 	"ewaybill_sync_error",
+	"customer_notified_on",
 ]
 
 TAB_ORDER = {

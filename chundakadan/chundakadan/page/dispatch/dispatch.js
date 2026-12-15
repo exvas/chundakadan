@@ -14,6 +14,7 @@ frappe.pages["dispatch"].on_page_show = function (wrapper) {
 };
 
 const DISPATCH_API = "chundakadan.dispatch.api";
+const DISPATCH_WHATSAPP = "chundakadan.dispatch.whatsapp";
 const DISPATCH_PAGE_LENGTH = 50;
 const EXPECTED_OPTIONS = ["Next Day", "2 Days", "After 2 Days"];
 const PENDING_REASONS = [
@@ -317,6 +318,13 @@ class DispatchBoard {
 				const list = [
 					["confirm", __("Confirm Delivery"), "btn-primary"],
 					["edit_transport", __("Edit Transport"), "btn-default"],
+					// a tick once the message has been opened for this customer,
+					// so nobody is told twice
+					[
+						"whatsapp",
+						row.customer_notified_on ? __("WhatsApp ✓") : __("WhatsApp"),
+						row.customer_notified_on ? "btn-default" : "btn-success",
+					],
 				];
 				if (row.ewaybill_sync_status === "Failed")
 					list.push(["retry", __("Retry Sync"), "btn-danger"]);
@@ -391,6 +399,7 @@ class DispatchBoard {
 			not_delivered: () => this.not_delivered_dialog(row),
 			confirm: () => this.confirm_dialog(row),
 			retry: () => this.call("retry_sync", { log: row.name }, __("Sync retried")),
+			whatsapp: () => this.whatsapp(row.name),
 		};
 		handlers[action]();
 	}
@@ -465,14 +474,48 @@ class DispatchBoard {
 			primary_action_label: __("Save"),
 			primary_action: (values) => {
 				dialog.hide();
-				this.call(
+				const saved = this.call(
 					method,
 					Object.assign({ log: row.name }, values),
 					__("Dispatch updated")
 				);
+				// the moment the goods leave is the moment to tell the customer
+				if (method === "mark_dispatched") saved.then(() => this.whatsapp(row.name, true));
 			},
 		});
 		dialog.show();
+	}
+
+	// Open WhatsApp to the customer with the dispatch message already written.
+	// The dispatcher presses send there; the server sends nothing. `ask` is for
+	// the offer made straight after a dispatch, which they may decline.
+	whatsapp(log, ask) {
+		frappe.call({ method: `${DISPATCH_WHATSAPP}.whatsapp_link`, args: { log } }).then((r) => {
+			const link = r.message || {};
+			if (!link.url) {
+				// a landline, or no number: say so, so the office can ring them
+				frappe.msgprint({
+					title: __("Customer not messaged"),
+					indicator: "orange",
+					message: frappe.utils.escape_html(link.reason || __("No WhatsApp number.")),
+				});
+				return;
+			}
+			const open = () => {
+				window.open(link.url, "_blank");
+				frappe
+					.call({ method: `${DISPATCH_WHATSAPP}.mark_notified`, args: { log } })
+					.then(() => this.refresh());
+			};
+			if (!ask) return open();
+			frappe.confirm(
+				__("Send the dispatch message to the customer on WhatsApp?") +
+					`<pre style="white-space:pre-wrap;margin-top:10px">${frappe.utils.escape_html(
+						link.message
+					)}</pre>`,
+				open
+			);
+		});
 	}
 
 	new_transporter_dialog(on_created) {
