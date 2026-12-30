@@ -377,6 +377,8 @@ after_migrate = [
 	"chundakadan.chundakadan.doctype.post_dated_cheque.post_dated_cheque.ensure_payment_entry_field",
 	"chundakadan.doc_events.sales_person_default.hide_the_duplicate_sales_person_field",
 	"chundakadan.seed.customer_groups.ensure_customer_groups",
+	# items sent on display boards are moved here, out of saleable stock
+	"chundakadan.display_tracking.board_stock.ensure_display_warehouses",
 ]
 
 # Uninstallation

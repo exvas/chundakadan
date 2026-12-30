@@ -1,0 +1,243 @@
+{
+ "actions": [],
+ "autoname": "DBE-.YY.-.#####",
+ "creation": "2026-12-30 12:00:00",
+ "modified": "2026-12-30 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "is_submittable": 1,
+ "track_changes": 1,
+ "module": "Display Tracking",
+ "name": "Display Board Entry",
+ "owner": "Administrator",
+ "title_field": "customer_name",
+ "search_fields": "customer,customer_name,entry_type",
+ "field_order": [
+  "entry_type",
+  "customer",
+  "customer_name",
+  "col1",
+  "posting_date",
+  "company",
+  "with_customer_section",
+  "with_customer_html",
+  "items_section",
+  "from_warehouse",
+  "col2",
+  "to_warehouse",
+  "items_break",
+  "items",
+  "send_again_section",
+  "send_again",
+  "send_again_reason",
+  "more_section",
+  "stock_entry",
+  "remarks",
+  "col3",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "entry_type",
+   "fieldtype": "Select",
+   "label": "Entry Type",
+   "options": "Send to Customer\nReturn from Customer",
+   "default": "Send to Customer",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name",
+   "fetch_from": "customer.customer_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "col1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "default": "Today",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "remember_last_selected_value": 1
+  },
+  {
+   "fieldname": "with_customer_section",
+   "fieldtype": "Section Break",
+   "label": "Already With This Customer"
+  },
+  {
+   "fieldname": "with_customer_html",
+   "fieldtype": "HTML",
+   "label": "With Customer"
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break",
+   "label": "Items"
+  },
+  {
+   "fieldname": "from_warehouse",
+   "fieldtype": "Link",
+   "label": "From Warehouse",
+   "options": "Warehouse",
+   "description": "Send: our store the items come out of. Return: the Display Boards warehouse."
+  },
+  {
+   "fieldname": "col2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "to_warehouse",
+   "fieldtype": "Link",
+   "label": "To Warehouse",
+   "options": "Warehouse",
+   "description": "Send: the Display Boards warehouse, so stock sent on boards is never counted as saleable. Return: back to the store."
+  },
+  {
+   "fieldname": "items_break",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "Display Board Entry Item",
+   "reqd": 1
+  },
+  {
+   "fieldname": "send_again_section",
+   "fieldtype": "Section Break",
+   "label": "Send Again",
+   "depends_on": "eval:doc.entry_type=='Send to Customer'",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "send_again",
+   "fieldtype": "Check",
+   "label": "Send even though the customer already has it",
+   "description": "Only when the customer really needs a second one. A reason is required."
+  },
+  {
+   "fieldname": "send_again_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for Sending Again",
+   "depends_on": "send_again",
+   "mandatory_depends_on": "send_again"
+  },
+  {
+   "fieldname": "more_section",
+   "fieldtype": "Section Break",
+   "label": "More"
+  },
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "label": "Stock Entry",
+   "options": "Stock Entry",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "col3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "Display Board Entry",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Display Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Display User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "report": 1,
+   "print": 1
+  },
+  {
+   "role": "Stock User",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "submit": 1,
+   "report": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
